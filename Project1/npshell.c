@@ -2,41 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
-#include <ctype.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
-
-/* ── Shell variable table ─────────────────────────────────────────── */
-#define MAX_VARS 64
-typedef struct { char name[64]; char value[256]; } ShellVar;
-ShellVar var_table[MAX_VARS];
-int var_count = 0;
-
-void set_var(const char *name, const char *value) {
-    for (int i = 0; i < var_count; i++) {
-        if (!strcmp(var_table[i].name, name)) {
-            strncpy(var_table[i].value, value, 255);
-            var_table[i].value[255] = '\0';
-            return;
-        }
-    }
-    if (var_count < MAX_VARS) {
-        strncpy(var_table[var_count].name, name, 63);
-        var_table[var_count].name[63] = '\0';
-        strncpy(var_table[var_count].value, value, 255);
-        var_table[var_count].value[255] = '\0';
-        var_count++;
-    }
-}
-
-const char *get_var(const char *name) {
-    for (int i = 0; i < var_count; i++)
-        if (!strcmp(var_table[i].name, name))
-            return var_table[i].value;
-    return NULL;
-}
 
 #define MAX_NP 1000
 typedef struct {
@@ -494,16 +463,6 @@ int parse_num_pipe(char *token, bool *err){
         }
     }
 
-    if(token[0] == '|' && token[1] == '$'){
-        const char *c_value = get_var(token+2);  /* token+2 跳過 '|' 和 '$' */
-        if(c_value != NULL){
-            char *end;
-            long int num = strtol(c_value, &end, 10);
-            if(*end == '\0' && num > 0 && num < 1001)
-                return (int)num;
-        }
-    }
-
     if(token[0] == '!' && token[1] != '\0'){
         char *end;
         long int num = strtol(token+1, &end, 10); // 10 -> decimal
@@ -521,17 +480,6 @@ int execute(char **args){
 
     if(args[0] == NULL){
         return 1;
-    }
-
-    if (args[1] == NULL) {
-        char *eq = strchr(args[0], '=');
-        if (eq != NULL && eq != args[0]) { 
-            *eq = '\0';
-            set_var(args[0], eq + 1);
-            *eq = '=';
-            cur_line++;
-            return 1;
-        }
     }
 
     int cur = cur_line % MAX_NP;

@@ -20,8 +20,6 @@
 #define MAX_NP 1000
 #define MSG_BUF_SIZE 65536
 #define TOK_BUFFER_SIZE 64
-#define MAX_GROUPS 20
-#define MAX_GROUP_NAME 32
 
 extern char **environ;
 char **env;
@@ -42,15 +40,7 @@ typedef struct {
 } clientInfo;
 
 typedef struct {
-    int used;
-    char name[MAX_GROUP_NAME];
-    int members[MAX_USERS];
-    int member_count;
-} GroupInfo;
-
-typedef struct {
     clientInfo clients[MAX_USERS];
-    GroupInfo groups[MAX_GROUPS];
 } SharedMem;
 
 SharedMem *shm;
@@ -116,16 +106,13 @@ int builtin_who(char **args);
 int builtin_tell(char **args);
 int builtin_yell(char **args);
 int builtin_name(char **args);
-int builtin_group(char **args);
-int builtin_grouptell(char **args);
 
-char *builtin_str[] = {"help", "exit", "setenv", "printenv", "who", "tell", "yell", "name", "group", "grouptell"};
+char *builtin_str[] = {"help", "exit", "setenv", "printenv", "who", "tell", "yell", "name"};
 
 // It’s an array of function pointers (that take array of strings and int, return an int)
 int (*builtin_func[])(char **) = {
     &builtin_help, &builtin_exit, &builtin_setenv, &builtin_printenv,
-    &builtin_who, &builtin_tell, &builtin_yell, &builtin_name,
-    &builtin_group, &builtin_grouptell
+    &builtin_who, &builtin_tell, &builtin_yell, &builtin_name
 };
 
 int builtin_num() {
@@ -261,113 +248,6 @@ int builtin_name(char **args) {
     snprintf(msg, sizeof(msg), "*** User from %s:%d is named '%s'. ***\n",
              shm->clients[self_idx].ip, shm->clients[self_idx].port, new_name);
     broadcast(msg);
-    return 1;
-}
-
-int builtin_group(char **args) {
-    if (args[1] == NULL || args[2] == NULL) {
-        write_to(self_fd, "usage: group <group_name> <userID> [userID ...]\n");
-        return 1;
-    }
-    char *group_name = args[1];
-
-    /* Find existing group with same name, or a free slot */
-    int gidx = -1;
-    for (int i = 0; i < MAX_GROUPS; i++) {
-        if (shm->groups[i].used && strcmp(shm->groups[i].name, group_name) == 0) {
-            gidx = i;
-            break;
-        }
-    }
-    if (gidx == -1) {
-        for (int i = 0; i < MAX_GROUPS; i++) {
-            if (!shm->groups[i].used) { gidx = i; break; }
-        }
-    }
-    if (gidx == -1) {
-        write_to(self_fd, "*** Error: too many groups. ***\n");
-        return 1;
-    }
-
-    /* Validate members and collect 0-based indices */
-    int members[MAX_USERS];
-    int member_count = 0;
-    for (int i = 2; args[i] != NULL; i++) {
-        int uid = atoi(args[i]);
-        if (uid < 1 || uid > MAX_USERS || !shm->clients[uid - 1].used) {
-            char msg[64];
-            snprintf(msg, sizeof(msg), "*** Error: user #%d does not exist yet. ***\n", uid);
-            write_to(self_fd, msg);
-            return 1;
-        }
-        members[member_count++] = uid - 1;
-    }
-
-    shm->groups[gidx].used = 1;
-    strncpy(shm->groups[gidx].name, group_name, MAX_GROUP_NAME - 1);
-    shm->groups[gidx].name[MAX_GROUP_NAME - 1] = '\0';
-    shm->groups[gidx].member_count = member_count;
-    for (int i = 0; i < member_count; i++)
-        shm->groups[gidx].members[i] = members[i];
-
-    char msg[256];
-    snprintf(msg, sizeof(msg), "*** Group '%s' created. ***\n", group_name);
-    write_to(self_fd, msg);
-    return 1;
-}
-
-int builtin_grouptell(char **args) {
-    if (args[1] == NULL || args[2] == NULL) {
-        write_to(self_fd, "usage: grouptell <group_name> <message>\n");
-        return 1;
-    }
-    char *group_name = args[1];
-
-    int gidx = -1;
-    for (int i = 0; i < MAX_GROUPS; i++) {
-        if (shm->groups[i].used && strcmp(shm->groups[i].name, group_name) == 0) {
-            gidx = i;
-            break;
-        }
-    }
-    if (gidx == -1) {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "*** Error: group '%s' does not exist. ***\n", group_name);
-        write_to(self_fd, msg);
-        return 1;
-    }
-
-    /* Check sender is a member of the group */
-    GroupInfo *g = &shm->groups[gidx];
-    int is_member = 0;
-    for (int i = 0; i < g->member_count; i++) {
-        if (g->members[i] == self_idx) { is_member = 1; break; }
-    }
-    if (!is_member) {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "*** Error: you are not in group '%s'. ***\n", group_name);
-        write_to(self_fd, msg);
-        return 1;
-    }
-
-    char message[1100] = "";
-    for (int i = 2; args[i] != NULL; i++) {
-        if (i > 2) strncat(message, " ", sizeof(message) - strlen(message) - 1);
-        strncat(message, args[i], sizeof(message) - strlen(message) - 1);
-    }
-    char msg[1300];
-    snprintf(msg, sizeof(msg), "*** %s told group %s ***: %s\n",
-             shm->clients[self_idx].name, group_name, message);
-
-    for (int i = 0; i < g->member_count; i++) {
-        int midx = g->members[i];
-        if (midx >= 0 && midx < MAX_USERS && shm->clients[midx].used) {
-            if (midx == self_idx)
-                write_to(self_fd, msg);
-            else
-                append_message(midx, msg, strlen(msg));
-        }
-    }
     return 1;
 }
 
@@ -532,9 +412,8 @@ int execute_single_cmd(char **args, int output_fd, bool number_pipe, bool number
     for (int i = 0; i < builtin_num(); i++) {
         if (!strcmp(builtin_str[i], args[0])) {
             // Messaging builtins first, cause no pipe and redirect
-            if (!strcmp(builtin_str[i], "who")       || !strcmp(builtin_str[i], "tell") ||
-                !strcmp(builtin_str[i], "yell")      || !strcmp(builtin_str[i], "name") ||
-                !strcmp(builtin_str[i], "group")     || !strcmp(builtin_str[i], "grouptell")) {
+            if (!strcmp(builtin_str[i], "who")  || !strcmp(builtin_str[i], "tell") ||
+                !strcmp(builtin_str[i], "yell") || !strcmp(builtin_str[i], "name")) {
                 int cur = cur_line % MAX_NP;
                 int status = (*builtin_func[i])(args);
                 if (np_table[cur].use) {
@@ -791,9 +670,8 @@ int execute(char **args, const char *orig_line) {
 
     // Check messaging builtins
     bool is_msg_builtin = args[0] != NULL &&
-        (!strcmp(args[0], "who")       || !strcmp(args[0], "tell") ||
-         !strcmp(args[0], "yell")      || !strcmp(args[0], "name") ||
-         !strcmp(args[0], "group")     || !strcmp(args[0], "grouptell"));
+        (!strcmp(args[0], "who")  || !strcmp(args[0], "tell") ||
+         !strcmp(args[0], "yell") || !strcmp(args[0], "name"));
 
     // Extract user pipe
     int user_in_id = -1, user_out_id = -1;
@@ -1157,8 +1035,6 @@ int main(int argc, char **argv){
         shm->clients[i].fd      = -1;
         shm->clients[i].has_msg = 0;
     }
-    for (int i = 0; i < MAX_GROUPS; i++)
-        shm->groups[i].used = 0;
 
     // ssock
     server_fd = socket(AF_INET, SOCK_STREAM, 0);
